@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Silkline · S&amp;P 500 filing crawler</title>
+<style>
+:root{--bg:#0b1026;--pan:#121a38;--line:#27335f;--tx:#e8ecff;--mut:#8b96c4;--a:#35e0c2;--b:#ff7a6b;--paper:#0e1530}
+body.light{--bg:#f3f5fc;--pan:#fff;--line:#d5dbee;--tx:#141a33;--mut:#59638a;--a:#007c6b;--b:#c2392b;--paper:#fff}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{background:var(--bg);color:var(--tx);font:13px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;display:flex;flex-direction:column;height:100dvh;overflow:hidden}
+button,input{font:inherit;color:inherit}
+button{background:var(--pan);border:1px solid var(--line);border-radius:999px;padding:6px 12px;cursor:pointer;white-space:nowrap}
+button.on{background:var(--a);color:#06121a;border-color:var(--a);font-weight:700}
+header{display:flex;gap:6px;align-items:center;padding:8px 10px;overflow-x:auto;flex:none}
+header b{font-size:16px;letter-spacing:.5px;margin-right:6px}header b i{color:var(--a);font-style:normal}
+#status{display:flex;gap:10px;padding:0 12px 6px;color:var(--mut);font-size:12px;flex:none;white-space:nowrap;overflow:hidden}
+#status em{font-style:normal;color:var(--a);font-weight:700}#status em.off{color:var(--b)}
+#now{overflow:hidden;text-overflow:ellipsis}
+#recent{display:flex;gap:6px;overflow-x:auto;padding:0 10px 8px;flex:none}
+#recent button{border-radius:10px;text-align:left;font-size:11px;padding:5px 9px}
+#recent button b{font-size:12px}#recent span{color:var(--a)}#recent button.on span{color:inherit}
+main{flex:1;min-height:0;display:grid;gap:8px;padding:0 8px 8px;grid-template-rows:minmax(0,1fr) minmax(0,1.15fr)}
+main.solo{grid-template-rows:minmax(0,1fr)}
+@media(min-width:800px){main{grid-template-rows:minmax(0,1fr);grid-template-columns:1.3fr 1fr}main.solo{grid-template-columns:1fr}}
+.card{background:var(--pan);border:1px solid var(--line);border-radius:14px;min-height:0;position:relative;overflow:hidden}
+#web{width:100%;height:100%;display:block;touch-action:none}
+#heat{position:absolute;inset:0;overflow:auto;padding:8px}
+#heat h4{font-size:11px;color:var(--mut);margin:8px 0 4px}
+#heat div{display:flex;flex-wrap:wrap;gap:2px}
+#heat button{border-radius:5px;padding:3px 0;width:52px;font-size:10px;line-height:1.25;border:0;background:var(--line)}
+#doc{position:absolute;inset:0;overflow:auto;padding:14px;background:var(--paper)}
+#doc table{border-collapse:collapse;width:100%;font-size:11px;margin:8px 0}
+#doc td,#doc th{padding:2px 4px;border-bottom:1px solid var(--line);vertical-align:bottom}
+#doc p,#doc div{margin:2px 0;min-height:0}#doc .bo{font-weight:700}#doc h1,#doc h2,#doc h3,#doc h4{font-size:13px;margin:10px 0 4px}
+mark{background:transparent;color:inherit;border-radius:3px;transition:background .6s}
+mark.num{background:#35e0c240;outline:1px solid var(--a)}mark.key{background:#ff7a6b45;outline:1px solid var(--b)}
+#spider{position:absolute;inset:0;pointer-events:none}
+#facts{position:absolute;left:8px;right:8px;bottom:8px;max-height:45%;overflow:auto;background:var(--pan);border:1px solid var(--a);border-radius:12px;padding:10px;display:none}
+#facts li{margin:0 0 6px 16px}
+.hide{display:none!important}
+#setup{position:fixed;inset:0;background:#000b;display:flex;align-items:center;justify-content:center;padding:14px;z-index:9}
+#setup form{background:var(--pan);border:1px solid var(--line);border-radius:16px;padding:18px;width:100%;max-width:430px;max-height:100%;overflow:auto}
+#setup label{display:block;margin-top:12px;font-weight:600}#setup small{color:var(--mut);display:block}
+#setup input{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:9px;margin-top:4px;font-size:14px}
+#setup .row{display:flex;gap:8px;margin-top:16px}
+</style></head><body>
+<header><b>silk<i>line</i></b>
+<button data-v="split" class="on">Split</button><button data-v="web">Web</button><button data-v="orbit">3D</button><button data-v="heat">Heat</button><button data-v="read">Reader</button>
+<button id="loop">⟳ Loop</button><button id="pause">❚❚ Pause</button><button id="factsBtn">Findings</button><button id="theme">☀</button><button id="gear">⚙</button></header>
+<div id="status"><span id="clock"></span><span>Prices <em id="px" class="off">OFF</em></span><span id="count"></span><span id="now">Starting…</span></div>
+<div id="recent"></div>
+<main id="main">
+ <section class="card" id="left"><canvas id="web"></canvas><div id="heat" class="hide"></div></section>
+ <section class="card" id="right"><div id="doc"><p style="color:var(--mut)">Tap a filing or a company. The crawler opens the real document from SEC and reads it here.</p></div><canvas id="spider"></canvas><div id="facts"></div></section>
+</main>
+<div id="setup" class="hide"><form id="form">
+<h3>Setup (saved on this device only)</h3>
+<label>Relay address<small>Your Cloudflare Worker link. Needed to open SEC filings.</small><input id="sRelay" placeholder="https://silkline-relay.yourname.workers.dev" autocapitalize="off"></label>
+<label>Your contact e-mail<small>SEC requires one with every request.</small><input id="sMail" type="email" autocapitalize="off"></label>
+<label>Finnhub key<small>Free at finnhub.io. Needed for live prices.</small><input id="sKey" autocapitalize="off" autocomplete="off"></label>
+<div class="row"><button class="on">Save and start</button><button type="button" id="close">Close</button></div>
+</form></div>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const store={get:k=>{try{return localStorage.getItem('silk_'+k)||''}catch(e){return ''}},set:(k,v)=>{try{localStorage.setItem('silk_'+k,v)}catch(e){}}};
+let relay=store.get('relay'),mail=store.get('mail'),fkey=store.get('key');
+let cos=[],byCik={},bySym={},sectors=[],filings=[],view='split',paused=false,loop=false,current=null;
+const HUE=[168,8,45,205,265,325,95,230,28,190,290];
+const say=t=>{$('now').textContent=t};
+const el=(tag,text,cls)=>{const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e};
+
+/* ---------- real data ---------- */
+async function loadCompanies(){
+  let list=null;try{const c=JSON.parse(store.get('cos'));if(c&&Date.now()-c.at<864e5)list=c.list}catch(e){}
+  if(!list){
+    const r=await fetch('https://en.wikipedia.org/w/api.php?action=parse&page=List_of_S%26P_500_companies&prop=text&format=json&origin=*');
+    const html=(await r.json()).parse.text['*'];
+    const d=new DOMParser().parseFromString(html,'text/html');
+    const t=d.querySelector('#constituents');const head=[...t.rows[0].cells].map(c=>c.textContent.trim().toLowerCase());
+    const col=n=>head.findIndex(h=>h.startsWith(n));const [is,iname,isec,icik]=[col('symbol'),col('security'),col('gics sector'),col('cik')];
+    list=[...t.rows].slice(1).map(r=>[r.cells[is],r.cells[iname],r.cells[isec],r.cells[icik]].map(c=>c?c.textContent.trim():'')).filter(a=>a[0]&&+a[3]);
+    if(list.length<400)throw new Error('company list incomplete');
+    store.set('cos',JSON.stringify({at:Date.now(),list}));
+  }
+  cos=list.map(a=>({sym:a[0],name:a[1],sec:a[2],cik:+a[3],q:null,glow:0}));
+  sectors=[...new Set(cos.map(c=>c.sec))].sort();
+  cos.forEach(c=>{byCik[c.cik]=byCik[c.cik]||c;bySym[c.sym]=c});
+  place();heat();$('count').textContent=cos.length+' companies';
+}
+function sec(url){
+  if(!relay||!mail){openSetup();return Promise.reject(new Error('Add your relay address and e-mail in setup.'))}
+  return fetch(relay.replace(/\/+$/,'')+'/?u='+encodeURIComponent(url)+'&c='+encodeURIComponent(mail));
+}
+let secAt=0;async function secq(url){const w=Math.max(0,secAt-Date.now());secAt=Date.now()+w+150;if(w)await new Promise(r=>setTimeout(r,w));return sec(url)}
+async function loadFilings(){
+  if(!relay||!mail)return;
+  say('Fetching the latest SEC filing lists…');
+  const found=[],seen=new Set();let d=new Date(),misses=0;
+  for(let i=0;i<30&&found.length<40;i++,d=new Date(d-864e5)){
+    const day=d.getUTCDay();if(day===0||day===6)continue;
+    const y=d.getUTCFullYear(),ds=d.toISOString().slice(0,10).replace(/-/g,'');
+    const r=await secq(`https://www.sec.gov/Archives/edgar/daily-index/${y}/QTR${Math.floor(d.getUTCMonth()/3)+1}/master.${ds}.idx`);
+    if(!r.ok){if(r.status===400)throw new Error(await r.text());if(++misses>8&&!found.length)throw new Error('SEC lists could not be read (error '+r.status+')');continue}
+    const rows=[];
+    (await r.text()).split('\n').forEach(line=>{const p=line.trim().split('|');if(p.length<5)return;
+      const c=byCik[+p[0]],form=p[2],acc=(p[4].match(/(\d{10}-\d\d-\d{6})/)||[])[1];
+      if(c&&acc&&/^(10-K|10-Q|8-K)$/.test(form)&&!seen.has(acc)){seen.add(acc);rows.push({c,form,acc,date:p[3].replace(/^(\d{4})(\d\d)(\d\d)$/,'$1-$2-$3')})}});
+    rows.sort((a,b)=>(a.form==='8-K')-(b.form==='8-K'));found.push(...rows);
+    filings=found.slice(0,60);recent();
+  }
+  say(filings.length?filings.length+' recent filings loaded. Tap one, or press Loop.':'No recent S&P 500 filings found.');
+}
+function recent(){
+  const box=$('recent');box.textContent='';
+  filings.forEach(f=>{const b=el('button');b.append(el('b',f.c.sym+' '),el('span',f.form),el('div',f.date.slice(5)));b.onclick=()=>read(f);box.append(b);f.btn=b});
+}
+async function filingsFor(c){
+  const r=await secq(`https://data.sec.gov/submissions/CIK${String(c.cik).padStart(10,'0')}.json`);
+  if(!r.ok)throw new Error('SEC company record: error '+r.status+(r.status===400?' '+await r.text():''));
+  const x=(await r.json()).filings.recent;
+  return x.accessionNumber.map((a,i)=>({c,acc:a,form:x.form[i],date:x.filingDate[i],doc:x.primaryDocument[i]}));
+}
+let job=0;
+async function read(f){
+  const my=++job;current=f;words=[];blocks=[];facts=[];showFacts();setView(view==='read'?'read':'split');
+  if(f.btn){filings.forEach(g=>g.btn&&g.btn.classList.remove('on'));f.btn.classList.add('on')}
+  f.c.glow=1;
+  try{
+    say(`Opening ${f.c.name}'s ${f.form}…`);
+    if(!f.doc){const all=await filingsFor(f.c);const hit=all.find(a=>a.acc===f.acc);if(!hit||!hit.doc)throw new Error('SEC has no readable page for this filing yet.');f.doc=hit.doc}
+    const url=`https://www.sec.gov/Archives/edgar/data/${f.c.cik}/${f.acc.replace(/-/g,'')}/${f.doc}`;
+    const r=await secq(url);if(!r.ok)throw new Error('SEC document: error '+r.status);
+    const html=await r.text();if(my!==job)return;
+    render(html,f,url);
+    say(`Crawler reading ${f.c.name}'s ${f.form} (${f.date})`);
+  }catch(e){if(my===job){say(e.message);loopNext=Date.now()+8000}}
+}
+async function openCompany(c){
+  try{say('Looking up '+c.name+'…');const all=await filingsFor(c);
+    const f=all.find(a=>/^10-[KQ]$/.test(a.form))||all.find(a=>a.form==='8-K');
+    if(!f)return say('No 10-K, 10-Q or 8-K found for '+c.name+'.');read(f);
+  }catch(e){say(e.message)}
+}
+
+/* ---------- document: rebuilt from a safe whitelist, nothing from the filing can run ---------- */
+const OK=new Set('DIV P SPAN TABLE TBODY THEAD TFOOT TR TD TH B STRONG I EM U BR H1 H2 H3 H4 H5 H6 UL OL LI SUP SUB HR CENTER FONT'.split(' '));
+let blocks=[],bi=0,words=[],facts=[],loopNext=0;
+function render(html,f,url){
+  const src=new DOMParser().parseFromString(html,'text/html');let n=0,cut=false;
+  function copy(node,into){
+    for(const k of node.childNodes){
+      if(n>60000){cut=true;return}
+      if(k.nodeType===3){if(k.nodeValue){into.append(k.nodeValue);n++}continue}
+      if(k.nodeType!==1)continue;
+      const tag=k.tagName.toUpperCase(),st=(k.getAttribute('style')||'').replace(/\s/g,'').toLowerCase();
+      if(/^(SCRIPT|STYLE|IFRAME|IMG|OBJECT|EMBED|SVG|NOSCRIPT|HEAD|TITLE|IX:HEADER)$/.test(tag)||st.includes('display:none'))continue;
+      if(!OK.has(tag)){copy(k,into);continue}
+      const e=document.createElement(tag==='FONT'||tag==='CENTER'?'span':tag);
+      if(/font-weight:(bold|[6-9]00)/.test(st))e.className='bo';
+      if(/text-align:center/.test(st))e.style.textAlign='center';
+      if(/text-align:right/.test(st))e.style.textAlign='right';
+      for(const a of ['colspan','rowspan'])if(k.hasAttribute(a))e.setAttribute(a,parseInt(k.getAttribute(a))||1);
+      into.append(e);n++;copy(k,e);
+    }
+  }
+  const box=$('doc');box.textContent='';box.scrollTop=0;
+  box.append(el('h2',`${f.c.name} · ${f.form} · filed ${f.date}`));
+  const link=el('a','Open the original on SEC.gov');link.href=url;link.target='_blank';link.rel='noopener';link.style.color='var(--a)';box.append(link);
+  copy(src.body,box);
+  if(cut)box.append(el('p','This filing is very long. The rest is in the original on SEC.gov.'));
+  blocks=[...box.querySelectorAll('p,div,tr,h1,h2,h3,h4,li')].filter(b=>(b.tagName==='TR'||!b.querySelector('p,div,table,tr,li'))&&b.textContent.trim().length>3&&!(b.tagName!=='TR'&&b.closest('tr')));
+  bi=0;words=[];
+}
+const KEY=/^(revenue|revenues|sales|income|earnings|profit|loss|losses|cash|debt|risk|risks|dividend|dividends|repurchase[ds]?|assets|liabilities|equity|margin|growth|increased|decreased|impairment|litigation|guidance|acquisition)\b/i;
+function markBlock(b){
+  const nodes=[],w=document.createTreeWalker(b,NodeFilter.SHOW_TEXT);while(w.nextNode())nodes.push(w.currentNode);
+  const marks=[];
+  for(const t of nodes){
+    const parts=t.nodeValue.split(/(\$?\(?\d[\d,.]*\)?%?|[A-Za-z]{4,})/);if(parts.length<2)continue;
+    const frag=document.createDocumentFragment();
+    parts.forEach((s,i)=>{if(i%2&&(/\d/.test(s)||KEY.test(s))){const m=el('mark',s);m.dataset.k=/\d/.test(s)?'num':'key';frag.append(m);marks.push(m)}else frag.append(s)});
+    t.replaceWith(frag);
+  }
+  return marks;
+}
+function findFacts(b){
+  const t=b.textContent.replace(/\s+/g,' ').trim();if(b.tagName==='TR'||facts.length>=25)return;
+  for(const s of t.split(/(?<=[.!?])\s+/)){
+    if(s.length>40&&s.length<330&&/(\$\s?\d[\d,.]*\s?(billion|million)|\d+(\.\d+)?%)/i.test(s)&&/(revenue|sales|income|earnings|cash|debt|margin|dividend|repurchase|increase|decrease)/i.test(s)&&!facts.includes(s)){facts.push(s);showFacts()}
+  }
+}
+function showFacts(){
+  $('factsBtn').textContent='Findings'+(facts.length?' '+facts.length:'');
+  const box=$('facts');box.textContent='';box.append(el('b','Lines with figures, copied from this filing'));
+  const ul=el('ul');facts.forEach(s=>ul.append(el('li',s)));box.append(facts.length?ul:el('p','Nothing yet.'));
+}
+
+/* ---------- the crawler ---------- */
+const sp=$('spider'),sx=sp.getContext('2d');
+const bug={x:60,y:60,tx:60,ty:60,legs:Array.from({length:8},(_,i)=>({x:60,y:60,fx:60,fy:60,tx:60,ty:60,t:1,i}))};
+let queue=[],step=0;
+function fit(c){const r=c.parentNode.getBoundingClientRect(),d=Math.min(2,devicePixelRatio||1);if(c.width!==Math.round(r.width*d)||c.height!==Math.round(r.height*d)){c.width=r.width*d;c.height=r.height*d;c.style.width=r.width+'px';c.style.height=r.height+'px'}c.getContext('2d').setTransform(d,0,0,d,0,0);return r}
+function advance(){
+  const box=$('doc');
+  if(!queue.length){
+    if(!blocks.length)return;
+    if(bi>=blocks.length){say(`Finished ${current.c.sym} ${current.form}: ${facts.length} lines with figures.`);blocks=[];loopNext=Date.now()+4000;return}
+    const b=blocks[bi++];findFacts(b);queue=markBlock(b).slice(0,14);
+    if(!queue.length){const r=b.getBoundingClientRect();if(r.height)box.scrollTop+=r.top-box.getBoundingClientRect().top-box.clientHeight*.4;return}
+  }
+  const m=queue.shift();m.className=m.dataset.k;
+  const br=box.getBoundingClientRect(),r=m.getBoundingClientRect();
+  if(r.top<br.top+30||r.bottom>br.bottom-40)box.scrollTop+=r.top-br.top-box.clientHeight*.4;
+  words.push(m);if(words.length>9){const o=words.shift();o.className=''}
+}
+function drawBug(dt){
+  const rect=fit(sp);sx.clearRect(0,0,rect.width,rect.height);
+  if(!words.length||view==='web'||view==='orbit'||view==='heat')return;
+  const br=sp.getBoundingClientRect();
+  const pts=words.slice().reverse().map(m=>{const r=m.getBoundingClientRect();return{x:r.left+r.width/2-br.left,y:r.top+r.height/2-br.top}});
+  bug.tx=pts[0].x;bug.ty=pts[0].y+22;
+  const k=Math.min(1,dt*5);bug.x+=(bug.tx-bug.x)*k;bug.y+=(bug.ty-bug.y)*k;
+  const col=getComputedStyle(document.body).getPropertyValue('--a').trim();
+  sx.strokeStyle=col;sx.globalAlpha=.3;sx.lineWidth=1;
+  pts.slice(0,5).forEach(p=>{sx.beginPath();sx.moveTo(bug.x,bug.y);sx.quadraticCurveTo((bug.x+p.x)/2,(bug.y+p.y)/2+14,p.x,p.y);sx.stroke()});
+  sx.globalAlpha=1;sx.lineCap='round';
+  bug.legs.forEach(l=>{
+    const side=l.i<4?-1:1,n=l.i%4,ang=(-1.05+n*.7);
+    const hx=bug.x+side*Math.cos(ang)*48,hy=bug.y+Math.sin(ang)*48;
+    if(l.t>=1&&Math.hypot(l.x-hx,l.y-hy)>30&&!bug.legs.some(o=>o!==l&&o.t<1&&o.i%2===l.i%2^1)){l.fx=l.x;l.fy=l.y;l.tx=hx+(bug.tx-bug.x)*.3+(Math.random()-.5)*10;l.ty=hy+(bug.ty-bug.y)*.3+(Math.random()-.5)*10;l.t=0}
+    if(l.t<1){l.t=Math.min(1,l.t+dt*9);l.x=l.fx+(l.tx-l.fx)*l.t;l.y=l.fy+(l.ty-l.fy)*l.t-Math.sin(l.t*Math.PI)*9}
+    const bx=bug.x+side*4,by=bug.y-6+n*4;
+    const kx=(bx+l.x)/2+side*10,ky=(by+l.y)/2-18;
+    sx.strokeStyle=col;sx.lineWidth=2.4;sx.beginPath();sx.moveTo(bx,by);sx.lineTo(kx,ky);sx.stroke();
+    sx.lineWidth=1.4;sx.beginPath();sx.moveTo(kx,ky);sx.lineTo(l.x,l.y);sx.stroke();
+    sx.fillStyle=getComputedStyle(document.body).getPropertyValue('--b');sx.beginPath();sx.arc(l.x,l.y,2,0,7);sx.fill();
+  });
+  sx.fillStyle=col;sx.beginPath();sx.ellipse(bug.x,bug.y+7,8,11,0,0,7);sx.fill();sx.beginPath();sx.arc(bug.x,bug.y-6,5.5,0,7);sx.fill();
+  sx.fillStyle='#06121a';sx.beginPath();sx.arc(bug.x-2,bug.y-8,1.3,0,7);sx.arc(bug.x+2,bug.y-8,1.3,0,7);sx.fill();
+}
+
+/* ---------- the web of companies ---------- */
+const cv=$('web'),cx=cv.getContext('2d');
+let zoom=1,panX=0,panY=0,rot=0,tilt=.35,hits=[];
+function place(){
+  const total=cos.length;let a=-Math.PI/2;
+  sectors.forEach((s,si)=>{
+    const list=cos.filter(c=>c.sec===s),span=Math.PI*2*list.length/total,rows=Math.ceil(Math.sqrt(list.length*1.6));
+    list.forEach((c,i)=>{const row=i%rows,col=Math.floor(i/rows),cols=Math.ceil(list.length/rows);
+      c.ang=a+span*(col+.5+(row%2)*.3)/(cols+.3);c.rad=.36+.6*(row+.5)/rows;c.hue=HUE[si%HUE.length];
+      const j=cos.indexOf(c),yy=1-2*(j+.5)/total,rr=Math.sqrt(1-yy*yy),th=j*2.39996;c.p3=[rr*Math.cos(th),yy,rr*Math.sin(th)]});
+    sectorMid[s]=a+span/2;a+=span;
+  });
+}
+const sectorMid={};
+function drawWeb(dt,time){
+  const r=fit(cv),W=r.width,H=r.height;cx.clearRect(0,0,W,H);hits=[];if(!cos.length)return;
+  const light=document.body.classList.contains('light'),R=Math.min(W,H)/2*.86*zoom,ox=W/2+panX,oy=H/2+panY;
+  if(view==='orbit'){
+    if(!paused&&!drag)rot+=dt*.12;
+    const cr=Math.cos(rot),sr=Math.sin(rot),ct=Math.cos(tilt),st=Math.sin(tilt);
+    cos.map(c=>{const[x,y,z]=c.p3,x1=x*cr-z*sr,z1=x*sr+z*cr,y1=y*ct-z1*st,z2=y*st+z1*ct,k=1/(1.8-z2*.6);return{c,x:ox+x1*R*k*1.5,y:oy+y1*R*k*1.5,z:z2,k}}).sort((a,b)=>a.z-b.z).forEach(p=>{
+      cx.globalAlpha=.35+.65*(p.z+1)/2;dot(p.c,p.x,p.y,3.2*p.k*Math.sqrt(zoom),light);if(p.c.glow>.05||(zoom>2&&p.z>0))tag(p.c,p.x,p.y,light)});
+    cx.globalAlpha=1;return;
+  }
+  // silk: spokes and rings
+  cx.strokeStyle=light?'#14214a18':'#9fb0ff1a';cx.lineWidth=1;
+  sectors.forEach(s=>{const a=sectorMid[s];cx.beginPath();cx.moveTo(ox,oy);cx.lineTo(ox+Math.cos(a)*R*1.05,oy+Math.sin(a)*R*1.05);cx.stroke()});
+  for(let q=.36;q<1.05;q+=.17){cx.beginPath();for(let i=0;i<=sectors.length;i++){const a=sectorMid[sectors[i%sectors.length]],x=ox+Math.cos(a)*R*q,y=oy+Math.sin(a)*R*q;i?cx.lineTo(x,y):cx.moveTo(x,y)}cx.stroke()}
+  const pos=c=>[ox+Math.cos(c.ang)*c.rad*R,oy+Math.sin(c.ang)*c.rad*R];
+  // threads to the most recent filers, with a pulse running inward
+  filings.slice(0,25).forEach((f,i)=>{const[x,y]=pos(f.c),on=current&&current.acc===f.acc,mx=(x+ox)/2+(y-oy)*.18,my=(y+oy)/2-(x-ox)*.18;
+    cx.strokeStyle=`hsla(${f.c.hue},85%,${light?38:65}%,${on?1:.28})`;cx.lineWidth=on?2.2:1;cx.beginPath();cx.moveTo(x,y);cx.quadraticCurveTo(mx,my,ox,oy);cx.stroke();
+    const t=(time*.00025+i*.137)%1,u=1-t;cx.fillStyle=cx.strokeStyle;cx.beginPath();cx.arc(u*u*x+2*u*t*mx+t*t*ox,u*u*y+2*u*t*my+t*t*oy,on?3:1.6,0,7);cx.fill()});
+  cos.forEach(c=>{const[x,y]=pos(c);dot(c,x,y,Math.max(2,R*.011),light)});
+  cos.forEach(c=>{if(c.glow>.05||zoom>2.4||(current&&current.c===c)){const[x,y]=pos(c);tag(c,x,y,light)}});
+  cx.font='600 10px system-ui';cx.textAlign='center';
+  sectors.forEach(s=>{const a=sectorMid[s],x=ox+Math.cos(a)*R*1.07,y=oy+Math.sin(a)*R*1.07,w=cx.measureText(s).width;cx.fillStyle=`hsl(${HUE[sectors.indexOf(s)]},80%,${light?32:72}%)`;cx.fillText(s,Math.max(w/2+3,Math.min(W-w/2-3,x)),Math.max(11,Math.min(H-5,y+3)))});
+  cx.fillStyle=light?'#007c6b':'#35e0c2';cx.shadowColor=cx.fillStyle;cx.shadowBlur=18;cx.beginPath();cx.arc(ox,oy,7,0,7);cx.fill();cx.shadowBlur=0;cx.fillText('CRAWLER',ox,oy+20);
+}
+function dot(c,x,y,s,light){
+  hits.push({c,x,y});
+  cx.fillStyle=`hsl(${c.hue},80%,${light?40:64}%)`;cx.beginPath();cx.arc(x,y,s+c.glow*5,0,7);cx.fill();
+}
+function tag(c,x,y,light){cx.font='700 10px system-ui';cx.textAlign='left';cx.fillStyle=light?'#141a33':'#fff';cx.fillText(c.sym+(c.q?' '+pct(c.q.dp):''),x+6,y-4)}
+const pct=v=>(v>=0?'+':'')+v.toFixed(2)+'%';
+let drag=null;const fingers=new Map();let pinch=0;
+cv.onpointerdown=e=>{try{cv.setPointerCapture(e.pointerId)}catch(_){}fingers.set(e.pointerId,[e.clientX,e.clientY]);drag={x:e.clientX,y:e.clientY,moved:false}};
+cv.onpointermove=e=>{if(!fingers.has(e.pointerId))return;fingers.set(e.pointerId,[e.clientX,e.clientY]);
+  if(fingers.size===2){const[a,b]=[...fingers.values()],d=Math.hypot(a[0]-b[0],a[1]-b[1]);if(pinch)zoom=Math.max(.6,Math.min(8,zoom*d/pinch));pinch=d;if(drag)drag.moved=true;return}
+  if(!drag)return;const dx=e.clientX-drag.x,dy=e.clientY-drag.y;if(Math.abs(dx)+Math.abs(dy)>6)drag.moved=true;if(!drag.moved)return;
+  if(view==='orbit'){rot+=dx*.008;tilt=Math.max(-1.2,Math.min(1.2,tilt+dy*.006))}else{panX+=dx;panY+=dy}drag.x=e.clientX;drag.y=e.clientY};
+cv.onpointerup=cv.onpointercancel=e=>{fingers.delete(e.pointerId);pinch=0;
+  if(drag&&!drag.moved&&e.type==='pointerup'){const r=cv.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;let best=null,bd=18;hits.forEach(h=>{const d=Math.hypot(h.x-x,h.y-y);if(d<bd){bd=d;best=h.c}});if(best){best.glow=1;openCompany(best)}}
+  drag=null};
+cv.onwheel=e=>{e.preventDefault();zoom=Math.max(.6,Math.min(8,zoom*(e.deltaY<0?1.12:.89)))};
+
+/* ---------- heat map and live prices (Finnhub) ---------- */
+function heat(){
+  const box=$('heat');box.textContent='';
+  sectors.forEach(s=>{box.append(el('h4',s));const d=el('div');cos.filter(c=>c.sec===s).forEach(c=>{const b=el('button');c.cell=b;paint(c);b.onclick=()=>openCompany(c);d.append(b)});box.append(d)});
+}
+function paint(c){
+  if(!c.cell)return;c.cell.textContent=c.sym;c.cell.append(el('div',c.q?pct(c.q.dp):'·'));
+  if(c.q){const a=Math.min(.85,.2+Math.abs(c.q.dp)/4);c.cell.style.background=c.q.dp>=0?`rgba(20,170,130,${a})`:`rgba(220,75,65,${a})`;c.cell.title=c.name+' $'+c.q.c}
+}
+let pi=0,priced=0,ptimer=null,sock=null;
+function pxState(t,ok){$('px').textContent=t;$('px').className=ok?'':'off'}
+async function priceTick(){
+  if(!fkey||!cos.length||document.hidden)return;
+  const want=filings.map(f=>f.c).find(c=>!c.q)||cos[pi++%cos.length];
+  try{const r=await fetch('https://finnhub.io/api/v1/quote?symbol='+encodeURIComponent(want.sym)+'&token='+encodeURIComponent(fkey));
+    if(r.status===401||r.status===403)return pxState('KEY REFUSED',false);
+    if(r.status===429)return pxState('LIMIT, WAITING',false);
+    const q=await r.json();if(q&&q.c){if(!want.q)priced++;want.q={c:q.c,pc:q.pc,dp:q.pc?(q.c/q.pc-1)*100:0};paint(want);pxState('LIVE '+priced+'/'+cos.length,true)}
+  }catch(e){pxState('NO CONNECTION',false)}
+}
+function prices(){
+  clearInterval(ptimer);if(sock){sock.onclose=null;sock.close();sock=null}
+  if(!fkey){pxState('OFF (add key)',false);return}
+  pxState('CONNECTING',false);ptimer=setInterval(priceTick,1200);
+  try{sock=new WebSocket('wss://ws.finnhub.io?token='+encodeURIComponent(fkey));
+    sock.onopen=()=>[...new Set(filings.map(f=>f.c.sym))].slice(0,45).forEach(s=>sock.send(JSON.stringify({type:'subscribe',symbol:s})));
+    sock.onmessage=e=>{const m=JSON.parse(e.data);if(m.type!=='trade')return;m.data.forEach(t=>{const c=bySym[t.s];if(c&&c.q&&c.q.pc){c.q.c=t.p;c.q.dp=(t.p/c.q.pc-1)*100;paint(c)}})};
+    sock.onclose=()=>{setTimeout(prices,8000)};
+  }catch(e){}
+}
+
+/* ---------- controls ---------- */
+function setView(v){
+  view=v;document.querySelectorAll('[data-v]').forEach(b=>b.classList.toggle('on',b.dataset.v===v));
+  $('left').classList.toggle('hide',v==='read');$('right').classList.toggle('hide',v==='web'||v==='orbit'||v==='heat');
+  $('heat').classList.toggle('hide',v!=='heat');$('web').classList.toggle('hide',v==='heat');$('main').classList.toggle('solo',v!=='split');
+}
+document.querySelectorAll('[data-v]').forEach(b=>b.onclick=()=>setView(b.dataset.v));
+$('pause').onclick=()=>{paused=!paused;$('pause').textContent=paused?'▶ Resume':'❚❚ Pause';$('pause').classList.toggle('on',paused)};
+let li=0;$('loop').onclick=()=>{loop=!loop;$('loop').classList.toggle('on',loop);if(loop){if(!filings.length){loop=false;$('loop').classList.remove('on');return say('No filings loaded yet. Check setup.')}loopNext=0;if(!blocks.length)read(filings[li++%filings.length])}};
+$('factsBtn').onclick=()=>{const f=$('facts');f.style.display=f.style.display==='block'?'none':'block';if(view!=='read'&&view!=='split')setView('split')};
+$('theme').onclick=()=>{document.body.classList.toggle('light');store.set('light',document.body.classList.contains('light')?'1':'')};
+function openSetup(){$('sRelay').value=relay;$('sMail').value=mail;$('sKey').value=fkey;$('setup').classList.remove('hide')}
+$('gear').onclick=openSetup;$('close').onclick=()=>$('setup').classList.add('hide');
+$('form').onsubmit=e=>{e.preventDefault();relay=$('sRelay').value.trim();mail=$('sMail').value.trim();fkey=$('sKey').value.trim();
+  if(relay&&!/^https:\/\//i.test(relay))relay='https://'+relay;
+  store.set('relay',relay);store.set('mail',mail);store.set('key',fkey);$('setup').classList.add('hide');start()};
+
+let last=0,acc=0;
+function frame(t){
+  const dt=Math.min(.05,(t-last)/1000||0);last=t;
+  if(!paused){acc+=dt;if(acc>.16){acc=0;advance()}
+    if(loop&&!blocks.length&&loopNext&&Date.now()>loopNext&&filings.length){loopNext=0;read(filings[li++%filings.length])}}
+  cos.forEach(c=>{if(c.glow>0)c.glow=Math.max(0,c.glow-dt*.25)});
+  if(view!=='read'&&view!=='heat')drawWeb(dt,paused?0:t);
+  drawBug(paused?0:dt);requestAnimationFrame(frame);
+}
+setInterval(()=>{$('clock').textContent=new Date().toLocaleTimeString('en-GB',{timeZone:'America/New_York'})+' New York'},1000);
+async function start(){
+  try{if(!cos.length){say('Loading the S&P 500 list…');await loadCompanies()}
+    prices();
+    if(!relay||!mail){say('Add your relay address and e-mail (⚙) to open real filings.');return}
+    await loadFilings();prices();
+  }catch(e){say(e.message||'Could not load. Check your connection.')}
+}
+if(store.get('light'))document.body.classList.add('light');
+requestAnimationFrame(frame);
+start().then(()=>{if(!relay||!mail)openSetup()});
+</script></body></html>
