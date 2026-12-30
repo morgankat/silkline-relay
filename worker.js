@@ -2,8 +2,9 @@
 // Cloudflare Worker fetches SEC pages for the app. Only SEC addresses are allowed.
 export default {
   async fetch(req, env, ctx) {
-    const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET, OPTIONS', 'Access-Control-Allow-Headers': '*' };
+    const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Allow-Headers': '*' };
     if (req.method === 'OPTIONS') return new Response(null, { headers: cors });
+    if (req.method === 'POST' && new URL(req.url).pathname === '/ai') return ai(req, env, cors);
     if (req.method !== 'GET') return new Response('GET only', { status: 405, headers: cors });
     const q = new URL(req.url).searchParams;
     let u;
@@ -31,3 +32,25 @@ export default {
     return out;
   }
 };
+
+// AI: the NVIDIA key is a Cloudflare secret called NVIDIA_KEY. It is never sent to the browser.
+async function ai(req, env, cors) {
+  const reply = (status, body) => new Response(JSON.stringify(body), { status, headers: { ...cors, 'Content-Type': 'application/json' } });
+  if (req.headers.get('Origin') !== (env.APP_ORIGIN || 'https://morgankat.github.io')) return reply(403, { error: 'This relay only serves your own site' });
+  if (!env.NVIDIA_KEY) return reply(500, { error: 'Add the NVIDIA_KEY secret in Cloudflare' });
+  try {
+    const { system, user } = await req.json();
+    const r = await fetch('https://integrate.api.nvidia.com/v1/chat/completions', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + env.NVIDIA_KEY, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: env.NVIDIA_MODEL || 'meta/llama-3.1-8b-instruct', temperature: 0.2, max_tokens: 260,
+        messages: [{ role: 'system', content: String(system || '').slice(0, 1000) }, { role: 'user', content: String(user || '').slice(0, 8000) }]
+      })
+    });
+    const d = await r.json().catch(() => ({}));
+    const text = d.choices?.[0]?.message?.content;
+    if (!r.ok || !text) return reply(502, { error: 'NVIDIA error ' + r.status + ' ' + (d.detail || d.error?.message || '') });
+    return reply(200, { text });
+  } catch (e) { return reply(502, { error: 'AI request failed' }); }
+}
