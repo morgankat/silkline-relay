@@ -11,7 +11,8 @@ export default {
     try { u = new URL(q.get('u')); } catch (e) { return new Response('Silkline relay is running.', { headers: cors }); }
     const ok = u.protocol === 'https:' && (
       (u.hostname === 'www.sec.gov' && u.pathname.startsWith('/Archives/edgar/')) ||
-      (u.hostname === 'data.sec.gov' && u.pathname.startsWith('/submissions/')));
+      (u.hostname === 'data.sec.gov' && u.pathname.startsWith('/submissions/')) ||
+      (u.hostname === 'www.sec.gov' && u.pathname === '/cgi-bin/browse-edgar' && u.searchParams.get('action') === 'getcurrent'));
     if (!ok) return new Response('Only SEC filing addresses are allowed', { status: 403, headers: cors });
     // SEC requires a contact e-mail in the User-Agent
     const contact = (env.SEC_CONTACT || q.get('c') || '').replace(/[^\w.+@-]/g, '').slice(0, 80);
@@ -22,7 +23,7 @@ export default {
       const r = await fetch(u.toString(), { headers: { 'User-Agent': 'Silkline ' + contact, 'Accept-Encoding': 'gzip, deflate' } });
       res = new Response(r.body, { status: r.status, headers: { 'Content-Type': r.headers.get('Content-Type') || 'text/plain' } });
       if (r.ok) {
-        const age = u.hostname === 'data.sec.gov' ? 300 : 86400;
+        const age = u.pathname === '/cgi-bin/browse-edgar' ? 60 : u.hostname === 'data.sec.gov' ? 300 : 86400;
         res.headers.set('Cache-Control', 'public, max-age=' + age);
         ctx.waitUntil(caches.default.put(key, res.clone()));
       }
