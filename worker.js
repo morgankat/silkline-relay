@@ -40,17 +40,29 @@ async function ai(req, env, cors) {
   if (!env.NVIDIA_KEY) return reply(500, { error: 'Add the NVIDIA_KEY secret in Cloudflare' });
   try {
     const { system, user } = await req.json();
-    const r = await fetch('https://integrate.api.nvidia.com/v1/chat/completions', {
-      method: 'POST',
-      headers: { Authorization: 'Bearer ' + env.NVIDIA_KEY, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model: env.NVIDIA_MODEL || 'meta/llama-3.1-8b-instruct', temperature: 0.2, max_tokens: 260,
-        messages: [{ role: 'system', content: String(system || '').slice(0, 1000) }, { role: 'user', content: String(user || '').slice(0, 8000) }]
-      })
-    });
-    const d = await r.json().catch(() => ({}));
-    const text = d.choices?.[0]?.message?.content;
-    if (!r.ok || !text) return reply(502, { error: 'NVIDIA error ' + r.status + ' ' + (d.detail || d.error?.message || '') });
-    return reply(200, { text });
+    const messages = [{ role: 'system', content: String(system || '').slice(0, 1000) }, { role: 'user', content: String(user || '').slice(0, 8000) }];
+    // NVIDIA retires free models from time to time, so try the next one when one is gone
+    const models = [env.NVIDIA_MODEL, 'nvidia/nemotron-3.5-lightning-30b-a3b', 'z-ai/glm-5.3-flash', 'minimaxai/minimax-m3.1-flash'].filter(Boolean);
+    let last = 'no model answered';
+    for (const model of models) {
+      for (const extra of [{ chat_template_kwargs: { enable_thinking: false, thinking: false } }, {}]) {
+        let r, d;
+        try {
+          r = await fetch('https://integrate.api.nvidia.com/v1/chat/completions', {
+            method: 'POST', signal: AbortSignal.timeout(25000),
+            headers: { Authorization: 'Bearer ' + env.NVIDIA_KEY, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ model, messages, temperature: 0.2, max_tokens: 900, ...extra })
+          });
+          d = await r.json().catch(() => ({}));
+        } catch (e) { last = model + ' did not answer in time'; break; }
+        // drop any "thinking" text some models put before the answer
+        const text = String(d.choices?.[0]?.message?.content || '').replace(/<think>[\s\S]*?(<\/think>|$)/g, '').replace(/^[\s\S]*<\/think>/, '').trim();
+        if (r.ok && text) return reply(200, { text, model });
+        last = 'NVIDIA error ' + r.status + ' ' + (d.detail || d.error?.message || 'empty answer') + ' (' + model + ')';
+        if (r.status === 401 || r.status === 429) return reply(502, { error: last });
+        if (r.status !== 400) break;   // only a 400 is worth retrying without the extra setting
+      }
+    }
+    return reply(502, { error: last });
   } catch (e) { return reply(502, { error: 'AI request failed' }); }
 }
